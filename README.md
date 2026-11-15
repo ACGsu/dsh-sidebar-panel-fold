@@ -105,7 +105,7 @@ bundle 的 patch 层是在**启动时**组合的，因此安装完需要**完整
 装成功后控制台应有：
 
 ```
-[dsh-sidebar-panel-fold] client loaded v0.2.0
+[dsh-sidebar-panel-fold] client loaded v0.2.1
 ```
 
 若还看到 `schemastery is not resolvable` 警告，说明装的是 `link:`，换成 `file:` 重装。
@@ -227,6 +227,7 @@ node test/smoke.mjs          # 迷你 DOM 下的行为断言，末行应为 smok
 
 ## 10. 版本
 
+- `0.2.1` —— 版本号推进，供市场按 `package.json` 的 version 识别新版本。
 - `0.2.0` —— 适配 DSH `0.2.2`：`nav` 迁入 CSS Grid 后上移一层挂载、行度量跟随新的侧边栏 CSS 变量、浮层新增「更多面板」以衔接官方的取消固定机制、浮层加 `data-window-drag-exclude`。
 - `0.1.0` —— 首版：收起为一行、浮层切换、Host 侧状态记忆、Web / 桌面通用。
 

@@ -60,7 +60,7 @@ window.__ModuleLoader__.load({
     const CLS_RAIL = "dsh-spf-rail";
     const CLS_HIDDEN = "dsh-spf-hidden";
     /** Version banner, matching the sibling plugins' convention. */
-    const VERSION = "0.2.0";
+    const VERSION = "0.2.1";
     const CARET_DOWN =
       '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 6.5 8 10.5 12 6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const CARET_UP =
