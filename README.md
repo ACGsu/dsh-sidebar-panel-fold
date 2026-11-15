@@ -68,6 +68,7 @@
         │  ◷  定时任务     │
         │  ◈  上下文       │
         │  ▤  市场         │
+        │  ⋯  更多面板     │  ← 交给官方的「更多面板」菜单（0.2.2+）
         │  ─────────────   │
         │  ⌃  展开面板     │  ← 恢复成多行列表
         └──────────────────┘
@@ -104,7 +105,7 @@ bundle 的 patch 层是在**启动时**组合的，因此安装完需要**完整
 装成功后控制台应有：
 
 ```
-[dsh-sidebar-panel-fold] client loaded v0.1.0
+[dsh-sidebar-panel-fold] client loaded v0.2.0
 ```
 
 若还看到 `schemastery is not resolvable` 警告，说明装的是 `link:`，换成 `file:` 重装。
@@ -118,14 +119,17 @@ bundle 的 patch 层是在**启动时**组合的，因此安装完需要**完整
 | 收起面板列表 | 点击「收起面板」这一行 |
 | 展开回原样 | 展开状态下再点这一行（此时它显示「收起面板」） |
 | 在收起状态下切换面板 | 点击那一行摘要 → 浮层里选面板 |
+| 打开「更多面板」 | 收起状态下点摘要 → 浮层里的「更多面板」项 |
 | 关闭浮层 | 点击浮层外部、按 `Esc`、或滚动页面 |
+
+> 自 DSH `0.2.2` 起，侧边栏支持把面板**取消固定**，未固定的面板不再显示为行、只出现在官方「更多面板」菜单里。本插件的浮层因此也提供「更多面板」一项：它会先展开列表，再把操作交给官方那个按钮，未固定的面板不会因此消失。
 
 ## 4. 兼容性
 
 | 项目 | 说明 |
 | --- | --- |
-| DSH 版本 | `engines.dsh: ">=0.2.0-rc.2"`（DSH 用 `includePrerelease` 匹配，`0.2.1-rc.2` 通过） |
-| 验证环境 | DSH `0.2.1-rc.2`，Desktop（Windows 11）/ Web |
+| DSH 版本 | `engines.dsh: ">=0.2.0-rc.2"`（DSH 用 `includePrerelease` 匹配） |
+| 已验证 | DSH `0.2.1-rc.2`（flex 版侧边栏）、`0.2.2-rc.3`（grid 版侧边栏） |
 | 平台 | Web（浏览器）与 Desktop（Electron）共用 `dsh.client.platform = "web"` |
 | 依赖 | 仅 `@deepseek-ai/schemastery`（Host 侧 schema，peer 且 optional）；运行时零第三方依赖 |
 | 内置文件 | **不修改** `app.asar` / 任何官方包 |
@@ -135,8 +139,9 @@ bundle 的 patch 层是在**启动时**组合的，因此安装完需要**完整
 1. `[data-slot="sidebar.panellist"]` —— 插槽渲染器固定输出的锚点（`display: contents`，不参与布局）
 2. `nav` —— 由 `closest("nav")` 取得，即面板列表容器
 3. `button[aria-current="page"]` / `aria-label` —— 读取当前面板与各面板名称
+4. `button[aria-haspopup="menu"]`（`0.2.2+`，可选）—— 官方「更多面板」触发器
 
-即使官方改了样式哈希（`_2H3hWW_*`），本插件也不受影响。
+即使官方改了样式哈希（`_2H3hWW_*` → `wtg9ga_*`），本插件也不受影响。
 
 
 ## 5. 工作原理
@@ -157,9 +162,10 @@ apply(ctx):                              └─ ctx.inject(["configForms"]) → 
 细节：
 
 - **注入位置**：按钮容器作为 `nav` 的**前一个兄弟节点**插入，绝不进入 React 自己管理的 `nav` 子节点列表，因此不会与 React 的 diff 打架；React 若重建 `nav`，观察器会重新挂载。
+  - 自 `0.2.2` 起 `nav` 变成了一个 CSS Grid 的网格项（`grid-area: 2/2`，父级 `display: grid`）。此时再插兄弟节点会被当作自动放置的网格项、把布局挤乱，所以插件在运行时读取父级的 `computedStyle.display`：**父级是 grid 就上移一层**，插在持有这个 grid 的 flex 滚动区里；否则按旧版行为插在 `nav` 前。判断依据是计算样式而非类名，两个版本共用同一份代码。
 - **收起实现**：给 `nav` 加自定义类 `dsh-spf-folded`，由本插件自己的 CSS 隐藏 `nav` 的**子节点**（不写内联样式，展开时移除类即可还原）。之所以隐藏子节点而不是 `nav` 本身，是为了让 `nav` 的 `display` 仍可被 `getComputedStyle` 读到——官方在 Windows 标题栏窄轨模式下会自己把整个列表 `display: none`，此时本插件的一行也一并隐藏，不会留下一个孤零零的按钮。
 - **摘要内容**：从 `nav` 里当前激活的 `button[aria-current="page"]` 读取 `aria-label` 与图标 `innerHTML`，克隆进摘要行，因此面板增减、语言切换都会自动跟随。
-- **浮层**：点击摘要行时按 `nav` 里的按钮动态生成菜单（`role="menu"`），点某项时直接 `row.click()`，交回 DSH 自己的 `selectPanel` 逻辑，不绕过任何官方行为。
+- **浮层**：点击摘要行时按 `nav` 里的按钮动态生成菜单（`role="menu"`），点某项时直接 `row.click()`，交回 DSH 自己的 `selectPanel` 逻辑，不绕过任何官方行为。浮层带 `data-window-drag-exclude`，避免在 macOS 桌面端被当作窗口拖拽区。
 - **变更检测**：`MutationObserver`（`childList` + `aria-current`/`aria-label`/`class`）+ `resize`/`scroll`，统一用 `requestAnimationFrame` 节流，并对派生状态做签名比对，避免自触发循环。
 - **样式**：全部走设计令牌（`--dsw-alias-label-primary`、`--dsw-alias-interactive-bg-hover`、`--dsw-radius-md` 等），自动适配深浅色主题。
 - **清理**：所有副作用都挂在 `ctx.effect` 的返回值里，插件卸载时移除 `<style>`、按钮容器与全部监听器，不留残留 DOM。
@@ -171,6 +177,7 @@ apply(ctx):                              └─ ctx.inject(["configForms"]) → 
 - **浮层是自绘的**：定位、关闭时机（外部点击 / `Esc` / 滚动）都由本插件负责；DSH 自带的 `Tooltip` 等原语没有对外暴露，未复用。
 - **收起时不可用键盘 Tab 遍历面板**：列表被隐藏，需要通过摘要行打开浮层（浮层内可 Tab）。这是「收纳为一行」的固有代价。
 - **不影响窄轨的官方行为**：Windows 标题栏模式下整栏收起时，官方本来就会隐藏面板列表，此时本插件的一行也随之隐藏。
+- **未固定的面板不在摘要候选里**：`0.2.2+` 未固定的面板官方就不再渲染为行，插件通过浮层的「更多面板」把控制权交回官方菜单，但不复制它们。当前激活的面板若恰好被取消固定，摘要会回退到第一个可见面板。
 
 ## 7. 卸载
 
@@ -202,7 +209,7 @@ node --check src/client.js   # 语法检查
 node test/smoke.mjs          # 迷你 DOM 下的行为断言，末行应为 smoke: ok
 ```
 
-冒烟测试自带一个极简 DOM（`El` / `Fragment` / `Document`）与假的 `ctx`（`effect` / `locale` / `inject` / `configForms`），覆盖：插入位置、收起与展开、摘要内容、浮层项与当前项标记、选择面板时回退到内置行、展开动作、官方隐藏列表时同步隐藏、面板动态增减、`nav` 消失与重建、卸载后无残留。它验证的是插件自身的接线（选择器、事件、状态流、清理），不验证 CSS 与 React 集成。
+冒烟测试自带一个极简 DOM（`El` / `Fragment` / `Document`）与假的 `ctx`（`effect` / `locale` / `inject` / `configForms`），覆盖：插入位置（flex 与 grid 两种侧边栏布局）、收起与展开、摘要内容、浮层项与当前项标记、选择面板时回退到内置行、「更多面板」交接、展开动作、官方隐藏列表时同步隐藏、面板动态增减、`nav` 消失与重建、卸载后无残留。它验证的是插件自身的接线（选择器、事件、状态流、清理），不验证 CSS 与 React 集成。
 
 开发期可以用 `link:` 换安装速度（改完重启即生效），但记得它会让状态记忆降级；交付前用 `file:` 复验一次。
 
@@ -216,9 +223,11 @@ node test/smoke.mjs          # 迷你 DOM 下的行为断言，末行应为 smok
 | 收起状态重启后丢失 | 说明 `configForms` 不可用，走了 `localStorage` 兜底；桌面端端口随机会导致兜底失效。检查控制台是否有上面那条 `schemastery` 警告。 |
 | 控制台报 `No configurable plugin entry "dsh-sidebar-panel-fold"` | profile patch 里该 entry 的 `id` 与插件 `SETTINGS_NS` 不一致，或 `src/index.js` 没有导出 `Config`（只有 `volatile()` 字段才会出现在设置表单里）。 |
 | 收起后列表还在 | 说明官方的 `nav` 结构变了（不再是 `[data-slot="sidebar.panellist"]` 的祖先）。改 `src/client.js` 顶部的 `SLOT` 常量或 `findNav()` 即可，改动点只有一处。 |
+| 升级 DSH 后一行被挤到错位 / 布局乱 | 侧边栏换了排版（`0.2.1` flex → `0.2.2` grid）。检查 `mountRef()` 的 grid 判定是否仍成立：它靠父级 `computedStyle.display` 判断，不认类名。 |
 
 ## 10. 版本
 
+- `0.2.0` —— 适配 DSH `0.2.2`：`nav` 迁入 CSS Grid 后上移一层挂载、行度量跟随新的侧边栏 CSS 变量、浮层新增「更多面板」以衔接官方的取消固定机制、浮层加 `data-window-drag-exclude`。
 - `0.1.0` —— 首版：收起为一行、浮层切换、Host 侧状态记忆、Web / 桌面通用。
 
 ## 11. 许可与声明

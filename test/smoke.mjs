@@ -123,9 +123,10 @@ class El extends DomNode {
   }
 
   /**
-   * Only the selector shapes the plugin actually uses are supported: a compound
-   * simple selector (`.class`, `[attr="v"]`, `tag`) or a space-separated
-   * descendant chain of them.
+   * Only the selector shapes the plugin actually uses are supported: a space
+   * separated descendant chain of compound selectors, where each compound is a
+   * tag, `.class`, `[attr]`, `[attr="v"]`, or a run of those glued together
+   * (`button[aria-haspopup="menu"]`).
    */
   matches(selector) {
     const parts = selector.trim().split(/\s+/);
@@ -139,13 +140,28 @@ class El extends DomNode {
       }
       return true;
     }
-    if (selector.startsWith(".")) return this.classes.has(selector.slice(1));
-    if (selector.startsWith("[")) {
-      const [, name, value] = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(selector) ?? [];
-      if (name === undefined) return false;
-      return value === undefined ? this.attributes.has(name) : this.getAttribute(name) === value;
+    return this.matchesCompound(selector.trim());
+  }
+
+  /** One compound selector, e.g. `button.panelRow[aria-label="x"]`. */
+  matchesCompound(compound) {
+    const tokens = compound.match(/(^[A-Za-z][\w-]*)|(\.[^.[\]]+)|(\[[^\]]+\])/g) ?? [];
+    if (tokens.length === 0) return false;
+    for (const token of tokens) {
+      if (token.startsWith(".")) {
+        if (!this.classes.has(token.slice(1))) return false;
+        continue;
+      }
+      if (token.startsWith("[")) {
+        const [, name, value] = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(token) ?? [];
+        if (name === undefined) return false;
+        const hit = value === undefined ? this.attributes.has(name) : this.getAttribute(name) === value;
+        if (!hit) return false;
+        continue;
+      }
+      if (this.tagName !== token.toUpperCase()) return false;
     }
-    return this.tagName === selector.toUpperCase();
+    return true;
   }
 
   querySelectorAll(selector) {
@@ -279,9 +295,26 @@ function flushFrames() {
     for (const [, fn] of batch) fn(0);
   }
 }
+/**
+ * Test-only: let microtasks and frames interleave until nothing is left to do.
+ * The plugin chains `await`-ed settings writes with `requestAnimationFrame`, so a
+ * single flush would run before the write settled.
+ */
+async function settle() {
+  for (let guard = 0; guard < 20; guard += 1) {
+    await new Promise((resolve) => setImmediate(resolve)); // drain microtasks
+    flushFrames();
+    await new Promise((resolve) => setImmediate(resolve));
+    if (frames.size === 0) return;
+  }
+}
 /** Hosts whose list the fake host reports as collapsed (Windows titlebar mode). */
 const collapsedHosts = new Set();
-globalThis.getComputedStyle = (node) => ({ display: collapsedHosts.has(node) ? "none" : "flex" });
+/** Hosts the fake host lays out as CSS grid (the 0.2.2 sidebar scroll area). */
+const gridHosts = new Set();
+globalThis.getComputedStyle = (node) => ({
+  display: collapsedHosts.has(node) ? "none" : gridHosts.has(node) ? "grid" : "flex",
+});
 globalThis.window = {
   innerWidth: 1280,
   innerHeight: 800,
@@ -540,6 +573,73 @@ assert.equal(column.children[1], revived, "its row still sits immediately before
 for (const cleanup of cleanups.reverse()) cleanup();
 assert.equal(column.children.length, 1, "only the built-in nav remains");
 assert.equal(globals.document.head.children.length, 0, "the stylesheet is removed");
+
+// ---------------------------------------------------------------------------
+// 0.2.2 layout: the nav became a CSS-grid item inside the sidebar scroll area.
+// Mounting a sibling next to it would be auto-placed as another grid item and
+// displace the list, so the row has to move one level up, into the flex scroll
+// region that holds the grid.
+// ---------------------------------------------------------------------------
+const { ctx: gridCtx, cleanups: gridCleanups } = createContext();
+// The previous fixture kept its nav in the document; clear it so the plugin
+// anchors on the grid fixture only.
+globals.document.body.children.length = 0;
+const gridColumn = globals.document.body.appendChild(new El("div"));
+const scrollRegion = gridColumn.appendChild(new El("div"));
+const scrollArea = scrollRegion.appendChild(new El("div"));
+gridHosts.add(scrollArea);
+const gridNav = scrollArea.appendChild(new El("nav"));
+gridNav.setAttribute("aria-label", "全局面板");
+for (const panel of [{ label: "插件", active: true }, { label: "定时任务" }]) {
+  const gridRow = gridNav.appendChild(new El("button"));
+  gridRow.setAttribute("aria-label", panel.label);
+  if (panel.active === true) gridRow.setAttribute("aria-current", "page");
+  const gridGlyph = gridRow.appendChild(new El("span"));
+  const gridAnchor = gridGlyph.appendChild(new El("span"));
+  gridAnchor.setAttribute("data-slot", "sidebar.panellist");
+  gridAnchor.innerHTML = `<svg data-icon="${panel.label}"></svg>`;
+  gridRow.appendChild(new El("span"));
+}
+// The built-in "more panels" trigger of 0.2.2: it has no panellist anchor.
+const moreButton = gridNav.appendChild(new El("button"));
+moreButton.setAttribute("aria-label", "更多面板");
+moreButton.setAttribute("aria-haspopup", "menu");
+moreButton.setAttribute("aria-expanded", "false");
+
+plugin.apply(gridCtx);
+flushFrames();
+
+const gridRoot = scrollRegion.children[0];
+assert.equal(gridRoot.className, "dsh-spf", "the row mounts inside the grid's flex parent");
+assert.equal(gridRoot.nextElementSibling, scrollArea, "the row sits before the grid, not before the nav");
+assert.equal(scrollArea.parentElement, scrollRegion, "the grid itself stays where the sidebar put it");
+
+// The built-in More trigger must be reachable from the popover, otherwise
+// unpinned panels (which 0.2.2 no longer renders as rows) would be lost.
+const gridRowButton = gridRoot.querySelector("button");
+gridRowButton.click(); // fold first: the toggle does not open the popover
+flushFrames();
+gridRowButton.click(); // the summary row opens it
+const gridMenu = globals.document.body.querySelector(".dsh-spf-menu");
+assert.ok(gridMenu !== null, "the popover opens in the grid layout");
+assert.equal(
+  gridMenu.getAttribute("data-window-drag-exclude"),
+  "",
+  "the popover opts out of macOS window dragging",
+);
+const moreItem = gridMenu.querySelector('button[data-action="more"]');
+assert.ok(moreItem !== null, "the popover links to the built-in more-panels menu");
+let moreClicked = false;
+moreButton.click = () => {
+  moreClicked = true;
+};
+moreItem.click();
+await settle();
+assert.equal(moreClicked, true, "choosing more unfolds first, then opens the built-in menu");
+assert.equal(gridNav.classList.contains("dsh-spf-folded"), false, "the list is unfolded before handing over");
+
+for (const cleanup of gridCleanups.reverse()) cleanup();
+assert.equal(scrollRegion.children.length, 1, "teardown leaves the scroll area untouched");
 
 console.log("smoke: ok");
 //#endregion

@@ -1,6 +1,6 @@
 {
   "name": "dsh-sidebar-panel-fold",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
   "description": "Fold the DeepSeek Harness sidebar's global panel list into a single row, with a popover to switch panels.",
   "keywords": [

@@ -18,8 +18,19 @@ window.__ModuleLoader__.load({
      *      list entry, with `display: contents` so it never joins layout;
      *   2. the `nav` element containing it — the panel list container.
      *
-     * It then owns exactly one sibling element placed *before* that `nav` (never
-     * inside React's child list) plus a stylesheet that can hide the `nav`.
+     * It then owns exactly one element of its own (never inside React's child
+     * list) plus a stylesheet that can hide the `nav`'s children.
+     *
+     * Where that element mounts depends on how the sidebar lays the list out:
+     *
+     *   - up to 0.2.1 the `nav` is a flex child, so the row goes right before it;
+     *   - since 0.2.2 the `nav` is a CSS-grid item (`grid-area: 2/2` inside a
+     *     `display: grid` scroll area). A sibling there would become an
+     *     auto-placed grid item and shove the whole layout around, so the row
+     *     mounts one level up, in the flex scroll region that holds the grid.
+     *
+     * The choice is made at runtime from the parent's computed `display`, never
+     * from a hashed class name, so both shapes stay supported.
      */
 
     //#region constants
@@ -49,11 +60,14 @@ window.__ModuleLoader__.load({
     const CLS_RAIL = "dsh-spf-rail";
     const CLS_HIDDEN = "dsh-spf-hidden";
     /** Version banner, matching the sibling plugins' convention. */
-    const VERSION = "0.1.0";
+    const VERSION = "0.2.0";
     const CARET_DOWN =
       '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 6.5 8 10.5 12 6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const CARET_UP =
       '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 10.5 8 6l4.5 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    /** Stand-in for the built-in "more panels" glyph; the label carries the meaning. */
+    const MORE_ICON =
+      '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/></svg>';
     //#endregion
 
     //#region dictionaries
@@ -66,6 +80,7 @@ window.__ModuleLoader__.load({
       "summary.hint": "当前面板：{name}。点击选择其他面板",
       "menu.label": "全局面板",
       "menu.unfold": "展开面板",
+      "menu.more": "更多面板",
       "empty": "没有可切换的面板",
     };
     const en = {
@@ -77,25 +92,37 @@ window.__ModuleLoader__.load({
       "summary.hint": "Current panel: {name}. Click to choose another",
       "menu.label": "Global panels",
       "menu.unfold": "Expand panels",
+      "menu.more": "More panels",
       "empty": "No panels to switch to",
     };
     //#endregion
 
     //#region styles
+    // Metrics mirror the built-in PanelRow of 0.2.2+ through the sidebar's own
+    // inherited custom properties, each with a literal fallback so the sheet also
+    // works on hosts that never define them (0.2.1 and earlier).
     const CSS = `
 .${CLS_ROOT}{
-  box-sizing:border-box;flex:none;display:flex;flex-direction:column;gap:4px;
-  margin-bottom:2px;position:relative;min-width:0
+  box-sizing:border-box;flex:none;display:flex;flex-direction:column;gap:2px;
+  margin-bottom:2px;position:relative;min-width:0;
+  --dsh-spf-row-padding:var(--dsh-sidebar-row-padding,12px);
+  --dsh-spf-paint-inset:var(--dsh-sidebar-paint-inset,3px);
+  --dsh-spf-label-gap:var(--dsh-sidebar-label-gap,6px)
 }
 .${CLS_ROOT} *{box-sizing:border-box}
 
 .${CLS_ROW}{
-  box-sizing:border-box;width:100%;min-height:28px;margin:0 2px;padding:3px 8px;
-  display:flex;align-items:center;gap:8px;border:0;border-radius:var(--dsw-radius-md);
-  background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;
-  line-height:18px;text-align:left;cursor:pointer;user-select:none
+  box-sizing:border-box;width:100%;min-height:32px;margin:0;
+  padding:5px calc(var(--dsh-spf-row-padding) - var(--dsh-spf-paint-inset));
+  display:flex;align-items:center;gap:var(--dsh-spf-label-gap);
+  border:0;border-inline:var(--dsh-spf-paint-inset) solid transparent;
+  border-radius:var(--dsw-radius-md);background:padding-box padding-box;
+  background-color:transparent;
+  color:var(--dsw-alias-label-primary);font:inherit;line-height:22px;
+  text-align:left;cursor:pointer;user-select:none
 }
-.${CLS_ROW}:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.${CLS_ROW}:hover{background-color:var(--dsw-alias-interactive-bg-hover)}
+.${CLS_ROOT}[data-open="true"] .${CLS_ROW}{background-color:var(--dsw-alias-interactive-bg-hover)}
 .${CLS_ROW}:focus-visible{
   outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#4c6ef5))
 }
@@ -107,30 +134,26 @@ window.__ModuleLoader__.load({
 .${CLS_ROW_LABEL}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .${CLS_ROW_CARET}{
   flex:none;width:12px;height:12px;display:inline-flex;align-items:center;justify-content:center;
-  opacity:.75;transition:transform .12s ease
+  opacity:.75;transition:transform .12s ease;color:var(--dsw-alias-label-tertiary)
 }
 .${CLS_ROW_CARET} > svg{width:12px;height:12px;display:block}
 .${CLS_ROOT}[data-open="true"] .${CLS_ROW_CARET}{transform:rotate(180deg)}
 
-/* summary row keeps the active panel's own glyph and metrics */
-.${CLS_ROW}[data-variant="summary"]{
-  color:var(--dsw-alias-label-primary);font-weight:500;min-height:36px;
-  padding:7px 8px;font-size:inherit;line-height:22px
-}
-.${CLS_ROW}[data-variant="summary"] .${CLS_ROW_ICON},
-.${CLS_ROW}[data-variant="summary"] .${CLS_ROW_ICON} > svg{width:18px;height:18px}
-.${CLS_ROW}[data-variant="summary"] .${CLS_ROW_CARET}{color:var(--dsw-alias-label-tertiary)}
+/* summary row keeps the active panel's own glyph and the built-in row metrics */
+.${CLS_ROW}[data-variant="summary"]{font-weight:500}
 
 /* rail (icon-only) mode mirrors the built-in PanelRow geometry */
+.${CLS_RAIL}{gap:12px;margin-bottom:12px}
 .${CLS_RAIL} .${CLS_ROW}{
-  width:36px;height:36px;min-height:36px;justify-content:center;margin:0;padding:0;gap:0
+  width:36px;height:36px;min-height:36px;justify-content:center;margin:0;padding:0;gap:0;
+  border-inline:0
 }
 .${CLS_RAIL} .${CLS_ROW} .${CLS_ROW_LABEL},
 .${CLS_RAIL} .${CLS_ROW} .${CLS_ROW_CARET}{display:none}
 
 /* the folded list itself: hide the rows, never the container, so the plugin can
    still tell an officially hidden list apart from its own folding */
-nav.${CLS_FOLDED}{margin-bottom:0!important}
+nav.${CLS_FOLDED}{margin-bottom:0!important;min-height:0!important;padding:0!important}
 nav.${CLS_FOLDED} > *{display:none!important}
 
 /* popover */
@@ -172,6 +195,61 @@ nav.${CLS_FOLDED} > *{display:none!important}
     //#endregion
 
     //#region dom helpers
+    /**
+     * Whether an element lays its children out as a CSS grid. The 0.2.2 sidebar
+     * puts the panel `nav` inside a grid scroll area, and an extra flex child
+     * there would be auto-placed as a grid item — so this is the signal that the
+     * plugin must mount one level higher.
+     * @param {Element|null} node
+     * @returns {boolean}
+     */
+    function isGridContainer(node) {
+      if (node === null || node === undefined) return false;
+      if (typeof window.getComputedStyle !== "function") return false;
+      const style = window.getComputedStyle(node);
+      if (style === null || style === undefined) return false;
+      return typeof style.display === "string" && style.display.includes("grid");
+    }
+
+    /**
+     * Where the plugin's own row belongs, relative to the built-in panel list.
+     *
+     * The sidebar has shipped two layouts, and the row has to follow both:
+     *
+     *   - the `nav` is a flex child (≤ 0.2.1): mount immediately before it, so
+     *     the row reads as the first item of the panel group;
+     *   - the `nav` is a grid item (≥ 0.2.2): mount before the grid itself, in
+     *     the flex scroll region, so the row never becomes an auto-placed grid
+     *     item that displaces the list.
+     *
+     * @param {HTMLElement} nav
+     * @returns {{container: Element, before: Element}|null}
+     */
+    function mountRef(nav) {
+      const parent = nav.parentElement;
+      if (parent === null) return null;
+      if (isGridContainer(parent)) {
+        const container = parent.parentElement;
+        if (container !== null) return { container, before: parent };
+      }
+      return { container: parent, before: nav };
+    }
+
+    /**
+     * The built-in "more panels" trigger, present since 0.2.2 whenever the
+     * sidebar offers entry customization. Unpinned panels are rendered only
+     * inside its menu, so the plugin links to it instead of pretending they do
+     * not exist.
+     * @param {HTMLElement} nav
+     * @returns {HTMLElement|null}
+     */
+    function findMoreButton(nav) {
+      for (const button of nav.querySelectorAll('button[aria-haspopup="menu"]')) {
+        if (button.querySelector(`[data-slot="${SLOT}"]`) === null) return button;
+      }
+      return null;
+    }
+
     /**
      * The panel list container: the `nav` holding the panellist slot anchor.
      * The plugin's own summary row reuses the active panel's glyph markup, so the
@@ -235,7 +313,12 @@ nav.${CLS_FOLDED} > *{display:none!important}
     }
 
     /**
-     * Snapshot of the panels the built-in list currently shows.
+     * Snapshot of the panels the built-in list currently shows as rows.
+     *
+     * Since 0.2.2 the sidebar only renders *pinned* panels here; unpinned ones
+     * live inside the "more panels" menu. That is why this reads the rows rather
+     * than the slot registry: the plugin must mirror what the user can actually
+     * see and click, and the More entry is added separately.
      * @param {HTMLElement} nav
      * @returns {{row:HTMLElement,label:string,glyph:string,active:boolean}[]}
      */
@@ -432,6 +515,9 @@ nav.${CLS_FOLDED} > *{display:none!important}
         menu.className = CLS_MENU;
         menu.setAttribute("role", "menu");
         menu.setAttribute("aria-label", t("menu.label"));
+        // macOS Desktop only excludes interactive controls inside marked window
+        // regions; without this the popover would drag the window when clicked.
+        menu.setAttribute("data-window-drag-exclude", "");
         const panels = readPanels(nav);
         if (panels.length === 0) {
           const empty = document.createElement("div");
@@ -464,6 +550,46 @@ nav.${CLS_FOLDED} > *{display:none!important}
           });
           menu.appendChild(item);
         }
+        // Since 0.2.2 unpinned panels are only reachable through the built-in
+        // "more panels" menu. Link to that trigger instead of dropping them.
+        const more = findMoreButton(nav);
+        if (more !== null && panels.length > 0) {
+          const moreItem = document.createElement("button");
+          moreItem.type = "button";
+          moreItem.className = CLS_ITEM;
+          moreItem.setAttribute("role", "menuitem");
+          moreItem.setAttribute("data-action", "more");
+          const moreIcon = document.createElement("span");
+          moreIcon.className = CLS_ITEM_ICON;
+          moreIcon.setAttribute("aria-hidden", "true");
+          moreIcon.innerHTML = MORE_ICON;
+          const moreLabel = document.createElement("span");
+          moreLabel.className = CLS_ITEM_LABEL;
+          moreLabel.textContent = more.getAttribute("aria-label") ?? t("menu.more");
+          moreItem.append(moreIcon, moreLabel);
+          moreItem.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            closeMenu();
+            // The built-in menu anchors to its own trigger through CSS anchor
+            // positioning, which needs that trigger to be laid out. While folded
+            // the whole list is `display:none`, so unfold first and hand over to
+            // the freshly rendered trigger on the next frame.
+            const handOver = () => {
+              const current = runtime.nav;
+              if (current === null) return;
+              findMoreButton(current)?.click();
+            };
+            if (state.get()) {
+              void Promise.resolve(state.set(false)).then(() => {
+                requestAnimationFrame(() => requestAnimationFrame(handOver));
+              });
+              return;
+            }
+            handOver();
+          });
+          menu.appendChild(moreItem);
+        }
         if (panels.length > 0) {
           const separator = document.createElement("div");
           separator.className = CLS_SEP;
@@ -473,6 +599,7 @@ nav.${CLS_FOLDED} > *{display:none!important}
           unfold.type = "button";
           unfold.className = CLS_ITEM;
           unfold.setAttribute("role", "menuitem");
+          unfold.setAttribute("data-action", "unfold");
           const unfoldIcon = document.createElement("span");
           unfoldIcon.className = CLS_ITEM_ICON;
           unfoldIcon.setAttribute("aria-hidden", "true");
@@ -617,11 +744,14 @@ nav.${CLS_FOLDED} > *{display:none!important}
         const nav = runtime.nav;
         if (nav === null) return "";
         const panels = readPanels(nav);
+        const target = mountRef(nav);
         return JSON.stringify([
           state.get(),
           isRail(nav),
           isOfficiallyHidden(nav),
           runtime.menu !== null,
+          findMoreButton(nav) !== null,
+          target === null ? "" : isGridContainer(target.before) ? "grid" : "flex",
           panels.map((panel) => [panel.label, panel.active, panel.glyph.length]),
         ]);
       };
@@ -649,13 +779,23 @@ nav.${CLS_FOLDED} > *{display:none!important}
           return;
         }
         runtime.nav = nav;
+        const target = mountRef(nav);
+        if (target === null) {
+          closeMenu();
+          runtime.root?.remove();
+          runtime.root = null;
+          runtime.row = null;
+          runtime.signature = "";
+          return;
+        }
         if (runtime.root === null || !runtime.root.isConnected) {
           const root = createRoot();
-          nav.parentElement?.insertBefore(root, nav);
+          target.container.insertBefore(root, target.before);
           runtime.signature = "";
-        } else if (runtime.root.nextElementSibling !== nav) {
-          // React re-created or moved the nav: re-anchor without touching it.
-          nav.parentElement?.insertBefore(runtime.root, nav);
+        } else if (runtime.root.parentElement !== target.container || runtime.root.nextElementSibling !== target.before) {
+          // React re-created, moved, or re-laid-out the list: re-anchor without
+          // touching any node React owns.
+          target.container.insertBefore(runtime.root, target.before);
           runtime.signature = "";
         }
         // Not forced: the sidebar re-renders on every streamed token, and a
